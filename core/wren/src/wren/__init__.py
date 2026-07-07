@@ -6,10 +6,17 @@ from importlib.metadata import version as _pkg_version
 from wren.engine import WrenEngine
 from wren.model.data_source import DataSource
 from wren.model.error import WrenError
+from wren.profile import ProfileStore
 
 try:
     __version__ = _pkg_version("wrenai")
 except PackageNotFoundError:  # editable install without metadata, dev checkouts
     __version__ = "0.0.0+unknown"
 
-__all__ = ["WrenEngine", "DataSource", "WrenError", "__version__"]
+__all__ = [
+    "WrenEngine",
+    "DataSource",
+    "ProfileStore",
+    "WrenError",
+    "__version__",
+]

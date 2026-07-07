@@ -30,6 +30,47 @@ def test_add_and_list():
     assert profiles["pg"]["host"] == "localhost"
 
 
+def test_default_functions_read_configured_profiles_file(isolated_profiles: Path):
+    profile_mod.add_profile("pg", {"datasource": "postgres"})
+    assert isolated_profiles.exists()
+    raw = yaml.safe_load(isolated_profiles.read_text())
+    assert raw["profiles"]["pg"]["datasource"] == "postgres"
+
+
+def test_profile_store_reads_custom_profiles_file(tmp_path: Path):
+    profiles_file = tmp_path / "tenant-a" / "profiles.yml"
+    store = profile_mod.ProfileStore(profiles_file=profiles_file)
+
+    store.add_profile("tenant", {"datasource": "duckdb", "path": "/tenant-a.db"})
+
+    assert store.get_profile("tenant") == {
+        "datasource": "duckdb",
+        "path": "/tenant-a.db",
+    }
+    assert profiles_file.exists()
+
+
+def test_profile_store_instances_do_not_share_state(tmp_path: Path):
+    store_a = profile_mod.ProfileStore(profiles_file=tmp_path / "a.yml")
+    store_b = profile_mod.ProfileStore(profiles_file=tmp_path / "b.yml")
+
+    store_a.add_profile(
+        "tenant",
+        {"datasource": "duckdb", "path": "/tenant-a.db"},
+        activate=True,
+    )
+    store_b.add_profile(
+        "tenant",
+        {"datasource": "duckdb", "path": "/tenant-b.db"},
+        activate=True,
+    )
+
+    _, profile_a = store_a.get_active_profile()
+    _, profile_b = store_b.get_active_profile()
+    assert profile_a["path"] == "/tenant-a.db"
+    assert profile_b["path"] == "/tenant-b.db"
+
+
 def test_add_activates_first():
     profile_mod.add_profile("first", {"datasource": "duckdb"})
     assert profile_mod.get_active_name() == "first"
@@ -282,9 +323,8 @@ def test_from_file_json(tmp_path):
     conn_file.write_text(
         json.dumps({"datasource": "postgres", "host": "db.local", "port": 5432})
     )
-    import json as _json  # re-use stdlib for the load
 
-    data = _json.loads(conn_file.read_text())
+    data = json.loads(conn_file.read_text())
     profile_mod.add_profile("from-json", data)
     profiles = profile_mod.list_profiles()
     assert profiles["from-json"]["host"] == "db.local"
