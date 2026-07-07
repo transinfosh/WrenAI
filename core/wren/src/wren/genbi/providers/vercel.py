@@ -8,6 +8,7 @@ The token travels ONLY in the Authorization header — never argv.
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 from pathlib import Path
 
 from wren.genbi.providers.base import DeployError, Deployment
@@ -53,6 +54,7 @@ def _collect_files(build_dir: Path) -> list[dict]:
 class VercelProvider:
     name = "vercel"
     env_token_var = "VERCEL_TOKEN"
+    env_vars: tuple[str, ...] = ()
 
     def deploy(
         self,
@@ -62,6 +64,7 @@ class VercelProvider:
         token: str,
         prod: bool,
         link: dict | None,
+        env: Mapping[str, str] | None = None,
     ) -> Deployment:
         payload: dict = {
             "name": app_name,

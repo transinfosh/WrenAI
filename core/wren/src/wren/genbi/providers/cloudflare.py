@@ -14,6 +14,7 @@ ONLY via the subprocess environment — never argv.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from wren.genbi.providers.base import DeployError, Deployment
@@ -45,6 +46,7 @@ def _run(cmd: list[str], *, env: dict, cwd: str | None = None):
 class CloudflareProvider:
     name = "cloudflare"
     env_token_var = "CLOUDFLARE_API_TOKEN"
+    env_vars = ("CLOUDFLARE_ACCOUNT_ID",)
 
     def deploy(
         self,
@@ -54,12 +56,12 @@ class CloudflareProvider:
         token: str,
         prod: bool,
         link: dict | None,
+        env: Mapping[str, str] | None = None,
     ) -> Deployment:
         import os  # noqa: PLC0415
 
-        # account_id: previously persisted link state, else environment
-        # (the token resolver already merged .env files into os.environ).
-        account_id = (link or {}).get("account_id") or os.environ.get(
+        # account_id: previously persisted link state, else CLI-resolved env.
+        account_id = (link or {}).get("account_id") or (env or {}).get(
             "CLOUDFLARE_ACCOUNT_ID"
         )
         if not account_id:
@@ -77,8 +79,9 @@ class CloudflareProvider:
             )
 
         # Token + account id travel via the environment, never argv.
-        env = {
+        subprocess_env = {
             **os.environ,
+            **(env or {}),
             "CLOUDFLARE_API_TOKEN": token,
             "CLOUDFLARE_ACCOUNT_ID": account_id,
         }
@@ -87,7 +90,7 @@ class CloudflareProvider:
         created = _run(
             base
             + ["pages", "project", "create", app_name, "--production-branch", "main"],
-            env=env,
+            env=subprocess_env,
         )
         if created.returncode != 0:
             combined = f"{created.stdout}\n{created.stderr}".lower()
@@ -113,7 +116,7 @@ class CloudflareProvider:
                 "--branch",
                 branch,
             ],
-            env=env,
+            env=subprocess_env,
             cwd=str(build_dir),
         )
         if result.returncode != 0:

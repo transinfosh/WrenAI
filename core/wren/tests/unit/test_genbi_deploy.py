@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 import wren.genbi.providers.cloudflare as cloudflare
 import wren.genbi.providers.vercel as vercel
+from wren import profile as profile_mod
 from wren.cli import app
 from wren.genbi.tokens import resolve_token
 
@@ -67,6 +68,118 @@ def test_token_falls_back_to_project_dotenv(tmp_path: Path, monkeypatch) -> None
     (tmp_path / ".env").write_text("VERCEL_TOKEN=from-dotenv\n")
 
     assert resolve_token("VERCEL_TOKEN", tmp_path) == "from-dotenv"
+
+
+def test_token_project_dotenv_ignores_unused_bad_value(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("VERCEL_TOKEN", raising=False)
+    monkeypatch.delenv("MISSING_SECRET", raising=False)
+    (tmp_path / ".env").write_text(
+        "UNUSED=${MISSING_SECRET}\nVERCEL_TOKEN=from-dotenv\n"
+    )
+
+    assert resolve_token("VERCEL_TOKEN", tmp_path) == "from-dotenv"
+
+
+def test_token_project_dotenv_resolves_indirect_value(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("VERCEL_TOKEN", raising=False)
+    monkeypatch.delenv("RAW_TOKEN", raising=False)
+    (tmp_path / ".env").write_text("RAW_TOKEN=from-raw\nVERCEL_TOKEN=${RAW_TOKEN}\n")
+
+    assert resolve_token("VERCEL_TOKEN", tmp_path) == "from-raw"
+
+
+def test_token_uses_explicit_env_without_process_env(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("VERCEL_TOKEN", "from-process")
+
+    assert (
+        resolve_token(
+            "VERCEL_TOKEN",
+            tmp_path,
+            env={"VERCEL_TOKEN": "from-explicit-env"},
+        )
+        == "from-explicit-env"
+    )
+
+
+def test_token_explicit_env_value_is_literal(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("VERCEL_TOKEN", raising=False)
+
+    assert (
+        resolve_token(
+            "VERCEL_TOKEN",
+            tmp_path,
+            env={"RAW_TOKEN": "from-raw", "VERCEL_TOKEN": "${RAW_TOKEN}"},
+        )
+        == "${RAW_TOKEN}"
+    )
+
+
+def test_token_uses_explicit_dotenv_paths(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("VERCEL_TOKEN", raising=False)
+    env_file = tmp_path / "tenant.env"
+    env_file.write_text("VERCEL_TOKEN=from-explicit-dotenv\n")
+
+    assert (
+        resolve_token(
+            "VERCEL_TOKEN",
+            tmp_path,
+            dotenv_paths=[env_file],
+        )
+        == "from-explicit-dotenv"
+    )
+
+
+def test_token_explicit_dotenv_paths_resolve_indirect_value(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("VERCEL_TOKEN", raising=False)
+    monkeypatch.delenv("RAW_TOKEN", raising=False)
+    env_file = tmp_path / "tenant.env"
+    env_file.write_text("RAW_TOKEN=from-raw-token\nVERCEL_TOKEN=${RAW_TOKEN}\n")
+
+    assert (
+        resolve_token(
+            "VERCEL_TOKEN",
+            tmp_path,
+            dotenv_paths=[env_file],
+        )
+        == "from-raw-token"
+    )
+
+
+def test_token_uses_profile_store_context(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VERCEL_TOKEN", "from-process")
+    store = profile_mod.ProfileStore(
+        profiles_file=tmp_path / "profiles.yml",
+        env={"VERCEL_TOKEN": "from-store-env"},
+    )
+
+    assert resolve_token("VERCEL_TOKEN", tmp_path, profile_store=store) == (
+        "from-store-env"
+    )
+
+
+def test_token_profile_store_resolves_indirect_dotenv_value(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("VERCEL_TOKEN", "from-process")
+    monkeypatch.delenv("RAW_TOKEN", raising=False)
+    env_file = tmp_path / "tenant.env"
+    env_file.write_text("RAW_TOKEN=from-store-raw\nVERCEL_TOKEN=${RAW_TOKEN}\n")
+    store = profile_mod.ProfileStore(
+        profiles_file=tmp_path / "profiles.yml",
+        dotenv_paths=[env_file],
+    )
+
+    assert resolve_token("VERCEL_TOKEN", tmp_path, profile_store=store) == (
+        "from-store-raw"
+    )
 
 
 def test_token_absent_returns_none(tmp_path: Path, monkeypatch) -> None:
@@ -269,6 +382,41 @@ def test_deploy_cloudflare_invokes_wrangler_and_persists_state(
     assert entry["deploy"]["account_id"] == "acct-42"
     assert entry["deploy"]["last_url"] == "https://abc123.myapp.pages.dev"
     assert "cf-tok" not in (project / ".wren" / "apps.yml").read_text()
+
+
+def test_deploy_cloudflare_resolves_indirect_dotenv_account_id(
+    tmp_path, monkeypatch
+) -> None:
+    project = _make_deployable_project(tmp_path)
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("RAW_TOKEN", raising=False)
+    monkeypatch.delenv("RAW_ACCOUNT", raising=False)
+    (project / ".env").write_text(
+        "RAW_TOKEN=cf-tok\n"
+        "CLOUDFLARE_API_TOKEN=${RAW_TOKEN}\n"
+        "RAW_ACCOUNT=acct-42\n"
+        "CLOUDFLARE_ACCOUNT_ID=${RAW_ACCOUNT}\n"
+    )
+    fake = _patch_wrangler(
+        monkeypatch,
+        [
+            _proc(),
+            _proc(stdout="✨ Deployment complete! https://abc123.myapp.pages.dev"),
+        ],
+    )
+
+    result = runner.invoke(
+        app,
+        ["genbi", "deploy", "myapp", "--provider", "cloudflare", "-p", str(project)],
+    )
+
+    assert result.exit_code == 0, result.output
+    for call in fake.calls:
+        assert call["env"]["CLOUDFLARE_API_TOKEN"] == "cf-tok"
+        assert call["env"]["CLOUDFLARE_ACCOUNT_ID"] == "acct-42"
+    index = yaml.safe_load((project / ".wren" / "apps.yml").read_text())
+    assert index["apps"]["myapp"]["deploy"]["account_id"] == "acct-42"
 
 
 def test_deploy_cloudflare_prod_uses_production_branch(tmp_path, monkeypatch) -> None:

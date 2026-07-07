@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -25,6 +26,7 @@ class DeployError(RuntimeError):
 class DeployProvider(Protocol):
     name: str
     env_token_var: str
+    env_vars: tuple[str, ...]
 
     def deploy(
         self,
@@ -34,6 +36,7 @@ class DeployProvider(Protocol):
         token: str,
         prod: bool,
         link: dict | None,
+        env: Mapping[str, str] | None = None,
     ) -> Deployment:
         """Upload ``build_dir`` and return the deployment. ``link`` is the
         previously persisted provider state (project/account ids), if any."""

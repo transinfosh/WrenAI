@@ -314,7 +314,7 @@ def deploy(
     from wren.genbi.index import update_app  # noqa: PLC0415
     from wren.genbi.providers import get_provider  # noqa: PLC0415
     from wren.genbi.providers.base import DeployError  # noqa: PLC0415
-    from wren.genbi.tokens import resolve_token  # noqa: PLC0415
+    from wren.genbi.tokens import resolve_env_value_for_project  # noqa: PLC0415
     from wren.genbi.verify import verify_app  # noqa: PLC0415
 
     project_path = _discover(path)
@@ -338,7 +338,7 @@ def deploy(
             typer.echo(f"  - {failure}", err=True)
         raise typer.Exit(1)
 
-    token = resolve_token(adapter.env_token_var, project_path)
+    token = resolve_env_value_for_project(adapter.env_token_var, project_path)
     if not token:
         typer.echo(
             f"Error: no {adapter.env_token_var} found.\n"
@@ -349,6 +349,12 @@ def deploy(
         )
         raise typer.Exit(1)
 
+    provider_env = {}
+    for env_var in getattr(adapter, "env_vars", ()):
+        value = resolve_env_value_for_project(env_var, project_path)
+        if value:
+            provider_env[env_var] = value
+
     try:
         deployment = adapter.deploy(
             app_dir,
@@ -356,6 +362,7 @@ def deploy(
             token=token,
             prod=prod,
             link=entry.get("deploy"),
+            env=provider_env,
         )
     except DeployError as e:
         typer.echo(f"Error: {e}", err=True)
